@@ -31,7 +31,7 @@ listen = "0.0.0.0:8080"
 # X-Forwarded-Email; Traefik no longer talks to the launcher, only the gate
 # does. The one-shot init and allowlist services sit on that network too and
 # exit; the gate is the only long-running request path.
-trusted_proxies = ["0.0.0.0/0"]  # DIAGNOSTIC, temporary
+trusted_proxies = ["10.254.240.0/24", "10.254.241.0/24"]  # ARTCRAFT_SUBNET
 
 [updater]
 # Continue the schedule on startup: apps whose last successful check is older than

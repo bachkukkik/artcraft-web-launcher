@@ -296,16 +296,6 @@ services:
       - gate
       - dokploy-network
 
-  # DIAGNOSTIC, temporary: shares host's network namespace and reports peers.
-  peerdiag:
-    image: busybox:1.37
-    restart: "no"
-    network_mode: "service:host"
-    command: ["sh", "-c", "sleep 25; echo PEER-IFACES; ip -4 addr show | grep -E 'inet |^[0-9]+:'; echo PEER-ROUTE; ip route; echo PEER-HOSTS; cat /etc/hosts; echo PEER-GATE; getent hosts gate; echo PEER-NETSTAT; netstat -tn | grep ':8080'; sleep 2"]
-    depends_on:
-      host:
-        condition: service_started
-
 networks:
   # WHY an explicit subnet: the two stacks of this repo share one Docker host,
   # so each needs its own private /24 (uat 10.254.240.0/24, production
