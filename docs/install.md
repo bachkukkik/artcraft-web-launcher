@@ -214,6 +214,125 @@ trust:
   app libraries. Pick one canonical host name per app.
 - `/healthz` (process alive) and `/readyz/<app>` (app installed) suit proxy health checks.
 
+## Sign-in gate
+
+`compose.gate.yaml` is an optional overlay for `compose.yaml` that puts an
+oauth2-proxy in front of the launcher. People sign in with Google; only
+e-mail addresses on the deployment's allow-list get through. The gate
+forwards the signed-in address to the launcher as `X-Forwarded-Email`, and the
+launcher asks for no password of its own.
+
+### Enabling the gate
+
+Set these in `.env`:
+
+```dotenv
+COMPOSE_FILE=compose.yaml:compose.gate.yaml
+GATE_SUBNET=172.28.0.0/24
+GATE_PORT=4180
+#GATE_BIND_ADDRESS=127.0.0.1
+ALLOW_LIST_FILE=/srv/craft-apps/gate/allow-list.txt
+OAUTH2_PROXY_CLIENT_ID=<google-oauth-client-id>
+OAUTH2_PROXY_CLIENT_SECRET=<google-oauth-client-secret>
+OAUTH2_PROXY_REDIRECT_URL=https://apps.example.net/oauth2/callback
+OAUTH2_PROXY_COOKIE_SECRET=<random-cookie-secret>
+```
+
+| Setting | Purpose |
+| --- | --- |
+| `COMPOSE_FILE` | `compose.yaml:compose.gate.yaml`; add `:compose.logs.yaml` if used |
+| `GATE_SUBNET` | private subnet of the `gate` network (required) |
+| `GATE_PORT` | published host port of the gate (required) |
+| `GATE_BIND_ADDRESS` | gate listener address, default `127.0.0.1` |
+| `ALLOW_LIST_FILE` | host path of the e-mail allow-list (required) |
+| `OAUTH2_PROXY_CLIENT_ID` | Google OAuth client id (required) |
+| `OAUTH2_PROXY_CLIENT_SECRET` | Google OAuth client secret (required) |
+| `OAUTH2_PROXY_REDIRECT_URL` | `https://<host>/oauth2/callback` (required) |
+| `OAUTH2_PROXY_COOKIE_SECRET` | random cookie secret (required) |
+| `OAUTH2_PROXY_COOKIE_NAME` | cookie name, default `_oauth2_proxy_artcraft` |
+
+The client id, client secret and cookie secret live in `.env` on the host
+only — never in a tracked file. `compose.gate.yaml` refuses to start while any
+required name is unset or empty. The gate publishes on
+`${GATE_BIND_ADDRESS}:${GATE_PORT}` (loopback by default); put the HTTPS
+reverse proxy in front of that port.
+
+With the gate enabled the launcher publishes no host port: the overlay resets
+`host`'s `ports` list (`!reset []`), and the gate reaches the launcher at
+`host:8080` on the private `gate` network. `PORT` and `BIND_ADDRESS` still
+configure the base file but publish nothing while the gate is active;
+`GATE_PORT` publishes the gate. To reach the launcher directly for debugging,
+an operator can add their own override with a published port, knowing that
+bypasses the gate.
+
+### Launcher configuration
+
+The launcher accepts an asserted identity only from a trusted peer, so
+`trusted_proxies` must name the gate's network:
+
+```toml
+[server]
+trusted_proxies = ["172.28.0.0/24"]   # GATE_SUBNET
+
+[auth]
+methods = ["proxy"]
+apps = "signed-in"
+
+[auth.proxy]
+user_header = "X-Forwarded-Email"
+groups_header = "X-Forwarded-Groups"
+```
+
+With `[admin] enabled = true`, proxy sign-in also needs a non-empty
+`admin_users`.
+
+### The allow-list file
+
+Plain text: one e-mail address per line, and `#` starts a comment. Create the
+file before the first start; the gate mounts it read-only with
+`create_host_path: false` and reads it as its own non-root user:
+
+```sh
+sudo install -d -m 0755 /srv/craft-apps/gate
+printf '%s\n' 'you@example.net' > /srv/craft-apps/gate/allow-list.txt
+```
+
+### Per-client instances
+
+One checkout can run N compose projects, one per client group, each with its
+own `.env`:
+
+| Setting in that `.env` | Why it differs |
+| --- | --- |
+| `COMPOSE_PROJECT_NAME` | overrides the `name: craft-apps` of `compose.yaml`; separates containers and networks |
+| the five directories (`CONFIG_DIR`, `DATA_DIR`, `STATE_DIR`, `CACHE_DIR`, `WORK_DIR`) | separate releases, state, accounts and caches |
+| `PORT` | unused while the gate is active; no launcher port is published |
+| `GATE_PORT` | that instance's published gate port |
+| `GATE_SUBNET` | that instance's own `gate` network subnet |
+| `ALLOW_LIST_FILE` | that client group's allow-list file |
+
+A Google address on several lists belongs to several client groups: the list,
+not the OAuth client, is the boundary. One Google OAuth client can hold
+several redirect URIs, one per instance (`https://<host>/oauth2/callback`).
+
+### Throwaway HTTPS
+
+The `quick-tunnel` profile adds a cloudflared tunnel that publishes the gate
+on a random `https://<name>.trycloudflare.com` URL. It is for a first try, not
+a deployment. Google accepts a callback only on an https origin or
+`http://localhost`.
+
+1. Start with a placeholder `OAUTH2_PROXY_REDIRECT_URL` and bring the profile
+   up.
+2. Read the URL the tunnel got:
+   `docker compose --profile quick-tunnel logs tunnel`
+3. Set `OAUTH2_PROXY_REDIRECT_URL` to
+   `https://<name>.trycloudflare.com/oauth2/callback` and register it as an
+   authorised redirect URI of the Google OAuth client.
+4. Recreate the gate: `docker compose --profile quick-tunnel up -d gate`.
+
+A tunnel recreate changes the name, so steps 2–4 repeat each time.
+
 ## Upgrading
 
 App updates are automatic. To update the launcher itself:

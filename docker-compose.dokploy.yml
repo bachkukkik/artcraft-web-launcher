@@ -1,35 +1,59 @@
-# Standalone Dokploy compose file — a COMPLETE file, NOT an override and NOT a merge target.
-# Dokploy runs ONE compose path, so it is run alone:
+# Standalone Dokploy compose file — a COMPLETE file, NOT an override and NOT a
+# merge target. Dokploy runs ONE compose path, so it is run alone:
 #   -f docker-compose.dokploy.yml up -d --build --remove-orphans
 # (that exact string goes in the compose service's "Command" field).
 #
-# Differences from compose.yaml (this repo's local/self-host file, which stays authoritative
-# for self-hosting and is NOT modified by this one):
-#   * Joins the external `dokploy-network` so Dokploy's Traefik can route the public domain to
-#     the container port 8080, and publishes NO host port: two stacks of this repo (uat, main)
-#     run on the same Docker host, and a published 8080 would collide between them. Point the
-#     Dokploy domain record at container port 8080 instead.
-#   * Named volumes for the four writable directories (data, state, cache, work) instead of
-#     host bind mounts: Dokploy's compose user would create the host paths root-owned and lock
-#     the non-root container user out of its own data. Named volumes are also prefixed with the
-#     compose project name, which Dokploy derives from its own app directory — so the uat and
-#     main stacks never write into each other's data, and there is deliberately NO top-level
+# Differences from compose.yaml (this repo's local/self-host file, which stays
+# authoritative for self-hosting and is NOT modified by this one):
+#   * The public route is `gate`, an oauth2-proxy that signs people in with
+#     Google before forwarding to `host`. Only `gate` joins the external
+#     `dokploy-network` and carries the Traefik labels, so the Dokploy domain
+#     record points at the gate's container port 4180, not at the launcher's
+#     8080, and nothing publishes a host port (two stacks of this repo run on
+#     the same Docker host, so a published port would collide between them).
+#   * A one-shot `allowlist` service materialises ALLOWED_EMAILS into a file on
+#     a named volume before `gate` starts (see the comment on that service).
+#     `:?` refuses an unset or empty value at config/up time; only a
+#     whitespace- or comma-only list yields an empty file, which refuses
+#     everyone.
+#   * `host` is reachable only from `gate`: it carries no Traefik labels and
+#     joins only the default network (as do the one-shot `init` and
+#     `allowlist`, which exit), so the launcher's port is not routable from
+#     outside.
+#   * The compose `default` network gets an explicit subnet from
+#     ARTCRAFT_SUBNET (one /24 per stack, see the `networks:` block at the
+#     end): the launcher trusts identity only from this network.
+#   * Named volumes for the four writable directories (data, state, cache, work)
+#     instead of host bind mounts: Dokploy's compose user would create the host
+#     paths root-owned and lock the non-root container user out of its own data.
+#     Named volumes are also prefixed with the compose project name, which
+#     Dokploy derives from its own app directory — so the uat and main stacks
+#     never write into each other's data, and there is deliberately NO top-level
 #     `name:` key (pinning one would make both stacks share the same volumes).
-#   * A one-shot `init` service chowns those volumes to RUN_UID:RUN_GID with mode 2770 and
-#     completes before `host` starts (see the comment on that service).
-#   * The config directory becomes a read-only bind of ./deploy/config.dokploy.toml at
-#     /config/config.toml — the Dokploy variant of config.example.toml (trusted proxies set for
-#     Traefik). It is deliberately still a bind mount, not a volume: it is operator-authored
+#   * A one-shot `init` service chowns those volumes to RUN_UID:RUN_GID with
+#     mode 2770 and completes before `host` starts (see the comment on that
+#     service).
+#   * The config directory becomes a read-only bind of
+#     ./deploy/config.dokploy.toml at /config/config.toml — the Dokploy variant
+#     of config.example.toml (trusted proxies and gate sign-in set). It is
+#     deliberately still a bind mount, not a volume: it is operator-authored
 #     content the server only reads.
 #   * deploy.resources.limits bound memory and CPU (see the comment on `host`).
 #
-# Every container hardening flag of the base file is preserved verbatim: init, read_only,
-# cap_drop ALL, no-new-privileges, non-root user, restart unless-stopped, tmpfs /tmp (1777,
-# 16m), group_add of the run gid, working_dir /srv/work, and the same healthcheck.
+# Every container hardening flag of the base file is preserved verbatim on
+# `host`: init, read_only, cap_drop ALL, no-new-privileges, non-root user,
+# restart unless-stopped, tmpfs /tmp (1777, 16m), group_add of the run gid,
+# working_dir /srv/work, and the same healthcheck. `gate` and `allowlist` carry
+# read_only, cap_drop ALL and no-new-privileges too (and `gate` sets init);
+# `init` is the root one-shot that needs CAP_CHOWN.
 #
-# Environment: Dokploy's Environment tab overrides every value below. RUN_UID and RUN_GID use
-# `:-` defaults (1000:1000) so this file validates and starts with no extra environment; the
-# remaining values fall back to the same defaults as compose.yaml / .env.example.
+# Environment: Dokploy's Environment tab overrides every value below. RUN_UID
+# and RUN_GID use `:-` defaults (1000:1000), as does the rest; the gate's
+# credentials, host name, router name, stack subnet and e-mail allow-list have
+# none — OAUTH2_PROXY_CLIENT_ID, OAUTH2_PROXY_CLIENT_SECRET,
+# OAUTH2_PROXY_COOKIE_SECRET, ARTCRAFT_HOST, ARTCRAFT_ROUTER, ARTCRAFT_SUBNET
+# and ALLOWED_EMAILS stop the stack with their own message until Dokploy's
+# Environment tab sets them.
 #
 # Env-var reference: .env.example. In-container paths: compose.yaml.
 
@@ -72,6 +96,42 @@ services:
       - craft-state:/srv/state
       - craft-cache:/srv/cache
       - craft-work:/srv/work
+    deploy:
+      resources:
+        limits:
+          cpus: "0.1"
+          memory: 32M
+
+  # WHY THIS EXISTS: the launcher runs distroless and oauth2-proxy's image has
+  # no shell, so neither can turn a comma-separated list into the
+  # one-address-per-line file oauth2-proxy reads. This one-shot writes
+  # /gate/emails.txt on the shared `craft-gate` volume and exits; `gate` waits
+  # for it via depends_on + service_completed_successfully. `:?` refuses an
+  # unset OR empty ALLOWED_EMAILS at config/up time; only a whitespace- or
+  # comma-only value yields an empty file, which refuses everyone (the proxy
+  # never falls open). The file is written root-owned and then chmod 0644 so
+  # the gate's non-root uid 65532 can read it regardless of umask.
+  allowlist:
+    image: busybox:1.37
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    user: "0:0"
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      ALLOWED_EMAILS: ${ALLOWED_EMAILS:?set ALLOWED_EMAILS in the Dokploy environment}
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        printf '%s\n' "$${ALLOWED_EMAILS}" | tr ',' '\n' \
+            | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$$//' -e '/^$$/d' \
+            > /gate/emails.txt
+        chmod 0644 /gate/emails.txt
+        echo "allowlist: $$(wc -l < /gate/emails.txt) address(es) written"
+    volumes:
+      - craft-gate:/gate
     deploy:
       resources:
         limits:
@@ -132,35 +192,11 @@ services:
       - type: volume
         source: craft-work
         target: /srv/work
-    # No `ports:` — Traefik reaches 8080 over dokploy-network. `expose` documents the port for
-    # a Dokploy domain record; it publishes nothing on the host.
+    # No `ports:` and no Traefik labels: the public route is on `gate`. This
+    # port is reachable only from `gate`, over the compose `default` network;
+    # `expose` documents it for that upstream and publishes nothing on the host.
     expose:
       - "8080"
-    # Dokploy's generated domain-record routing did not match for this app: the public host
-    # answered with Traefik's own `404 page not found` even though the container was healthy on
-    # 8080. These labels are the explicit replacement — Traefik's docker provider reads them off
-    # the container itself, so routing no longer depends on Dokploy producing a matching router.
-    #
-    # Two routers on one Host is deliberate: Cloudflare terminates TLS in front of this origin,
-    # so the plain `web` router is the one that must answer, while `websecure` exists for a
-    # direct origin TLS request against Traefik's default certificate.
-    # No tls.certresolver on either router — an empty resolver is a known failure mode here: the
-    # router goes TLS-only on `web` and never matches.
-    #
-    # A comment cannot fix a router. If the host still 404s, the labels are not being read —
-    # check the docker provider (traefik.enable, dokploy-network, the container's labels),
-    # not this comment.
-    labels:
-      traefik.enable: "true"
-      traefik.docker.network: "dokploy-network"
-      traefik.http.routers.artcraft-uat-http.rule: "Host(`artcraft-uat.bachkukkik.com`)"
-      traefik.http.routers.artcraft-uat-http.entrypoints: "web"
-      traefik.http.routers.artcraft-uat-http.service: "artcraft-uat"
-      traefik.http.routers.artcraft-uat-https.rule: "Host(`artcraft-uat.bachkukkik.com`)"
-      traefik.http.routers.artcraft-uat-https.entrypoints: "websecure"
-      traefik.http.routers.artcraft-uat-https.tls: "true"
-      traefik.http.routers.artcraft-uat-https.service: "artcraft-uat"
-      traefik.http.services.artcraft-uat.loadbalancer.server.port: "8080"
     healthcheck:
       test: ["CMD", "/usr/local/bin/craft-host", "healthcheck"]
       interval: 30s
@@ -177,10 +213,93 @@ services:
           memory: 1G
     networks:
       - default
+
+  # The public route: oauth2-proxy signs people in with Google, then forwards to
+  # `host`. It is the only service on `dokploy-network`, so nothing else is
+  # routable from outside.
+  #
+  # ARTCRAFT_ROUTER must differ between the two stacks sharing one host, or
+  # Traefik merges their routers; ARTCRAFT_HOST is the public host name.
+  # https://<ARTCRAFT_HOST>/oauth2/callback must be an authorised redirect URI
+  # of the Google OAuth client.
+  #
+  # Labels are a list of key=value strings, not a mapping: Compose interpolates
+  # list entries (values and everything in them) but never mapping keys, so a
+  # templated key in the mapping form would reach Traefik literally. These are
+  # the same ten labels `host` carried before, with the port moved to 4180.
+  #
+  # Two routers on one Host is deliberate: Cloudflare terminates TLS in front of
+  # this origin, so the plain `web` router is the one that must answer, while
+  # `websecure` exists for a direct origin TLS request against Traefik's default
+  # certificate. No tls.certresolver on either router — an empty resolver is a
+  # known failure mode here: the router goes TLS-only on `web` and never
+  # matches.
+  #
+  # A comment cannot fix a router. If the host still 404s, the labels are not
+  # being read — check the docker provider (traefik.enable, dokploy-network, the
+  # container's labels), not this comment.
+  gate:
+    image: quay.io/oauth2-proxy/oauth2-proxy@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # No `user:` — the image runs as its own non-root user.
+    depends_on:
+      allowlist:
+        condition: service_completed_successfully
+      host:
+        condition: service_started
+    environment:
+      OAUTH2_PROXY_PROVIDER: google
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_UPSTREAMS: http://host:8080
+      OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE: /etc/oauth2-proxy/emails.txt
+      OAUTH2_PROXY_COOKIE_NAME: _oauth2_proxy_artcraft
+      OAUTH2_PROXY_CLIENT_ID: ${OAUTH2_PROXY_CLIENT_ID:?set OAUTH2_PROXY_CLIENT_ID in the Dokploy environment}
+      OAUTH2_PROXY_CLIENT_SECRET: ${OAUTH2_PROXY_CLIENT_SECRET:?set OAUTH2_PROXY_CLIENT_SECRET in the Dokploy environment}
+      OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_PROXY_COOKIE_SECRET:?set OAUTH2_PROXY_COOKIE_SECRET in the Dokploy environment}
+      OAUTH2_PROXY_REDIRECT_URL: https://${ARTCRAFT_HOST:?set ARTCRAFT_HOST in the Dokploy environment}/oauth2/callback
+    volumes:
+      # Written by `allowlist`; the proxy only reads it.
+      - type: volume
+        source: craft-gate
+        target: /etc/oauth2-proxy
+        read_only: true
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=dokploy-network"
+      - "traefik.http.routers.${ARTCRAFT_ROUTER:?set ARTCRAFT_ROUTER in the Dokploy environment}-http.rule=Host(`${ARTCRAFT_HOST:?set ARTCRAFT_HOST in the Dokploy environment}`)"
+      - "traefik.http.routers.${ARTCRAFT_ROUTER:?set ARTCRAFT_ROUTER in the Dokploy environment}-http.entrypoints=web"
+      - "traefik.http.routers.${ARTCRAFT_ROUTER:?set ARTCRAFT_ROUTER in the Dokploy environment}-http.service=${ARTCRAFT_ROUTER:?set ARTCRAFT_ROUTER in the Dokploy environment}"
+      - "traefik.http.routers.${ARTCRAFT_ROUTER:?set ARTCRAFT_ROUTER in the Dokploy environment}-https.rule=Host(`${ARTCRAFT_HOST:?set ARTCRAFT_HOST in the Dokploy environment}`)"
+      - "traefik.http.routers.${ARTCRAFT_ROUTER:?set ARTCRAFT_ROUTER in the Dokploy environment}-https.entrypoints=websecure"
+      - "traefik.http.routers.${ARTCRAFT_ROUTER:?set ARTCRAFT_ROUTER in the Dokploy environment}-https.tls=true"
+      - "traefik.http.routers.${ARTCRAFT_ROUTER:?set ARTCRAFT_ROUTER in the Dokploy environment}-https.service=${ARTCRAFT_ROUTER:?set ARTCRAFT_ROUTER in the Dokploy environment}"
+      - "traefik.http.services.${ARTCRAFT_ROUTER:?set ARTCRAFT_ROUTER in the Dokploy environment}.loadbalancer.server.port=4180"
+    # As on `host`: an unbounded proxy could starve the sibling stack.
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
+    networks:
+      - default
       - dokploy-network
 
 networks:
-  default: {}
+  # WHY an explicit subnet: the two stacks of this repo share one Docker host,
+  # so each needs its own private /24 (uat 172.28.240.0/24, production
+  # 172.29.240.0/24). The launcher trusts both stack subnets (one config file
+  # serves both stacks; Docker bridge isolation keeps the stacks apart), so
+  # trusted_proxies in deploy/config.dokploy.toml names both and a shared
+  # default bridge range would let an unrelated container claim trust. No
+  # default: Compose stops with its own message until ARTCRAFT_SUBNET is set.
+  default:
+    ipam:
+      config:
+        - subnet: ${ARTCRAFT_SUBNET:?set ARTCRAFT_SUBNET in the Dokploy environment}
   # Created by Dokploy's installer (overlay, attachable) — Traefik owns it, so it is external.
   dokploy-network:
     external: true
@@ -192,3 +311,5 @@ volumes:
   craft-state:
   craft-cache:
   craft-work:
+  # The e-mail allow-list, written once by `allowlist` and read by `gate`.
+  craft-gate:
