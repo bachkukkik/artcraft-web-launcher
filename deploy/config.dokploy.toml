@@ -31,7 +31,7 @@ listen = "0.0.0.0:8080"
 # X-Forwarded-Email; Traefik no longer talks to the launcher, only the gate
 # does. The one-shot init and allowlist services sit on that network too and
 # exit; the gate is the only long-running request path.
-trusted_proxies = ["0.0.0.0/0", "::/0"]  # DIAGNOSTIC, temporary: trust every peer to tell a peer-address problem from a missing-identity-header problem
+trusted_proxies = ["::/0"]  # DIAGNOSTIC, temporary: IPv6 peers only, to tell an IPv6 peer from another IPv4 range
 
 [updater]
 # Continue the schedule on startup: apps whose last successful check is older than
