@@ -1,9 +1,10 @@
 # Dokploy variant of config.example.toml. docker-compose.dokploy.yml bind-mounts
 # this file READ-ONLY at /config/config.toml (CRAFT_HOST_CONFIG_DIR=/config).
 # Every key and comment below is the example's except two. [server]
-# trusted_proxies: the two stack subnets (ARTCRAFT_SUBNET), the only ranges from
-# which the launcher believes X-Forwarded-Email; Traefik no longer talks to the
-# launcher, only the gate does. Behind the gate the launcher sees the gate's
+# trusted_proxies: the two stack subnets (ARTCRAFT_SUBNET), outside the default
+# pools, the only ranges from which the launcher believes X-Forwarded-Email;
+# Traefik no longer talks to the launcher, only the gate does. Behind the gate
+# the launcher sees the gate's
 # address, not the client's, and believes X-Forwarded-Proto/-Host (which decides
 # Secure cookies) only from those ranges. [auth]: the gate (oauth2-proxy) signs
 # people in and asserts the identity, so the launcher asks for no password
@@ -25,11 +26,12 @@ listen = "0.0.0.0:8080"
 # Reverse proxies whose X-Forwarded-Proto/-Host and identity headers are believed (CIDR or
 # address). Needed for [auth] methods = ["proxy"] and for Secure cookies behind HTTPS.
 # The two stack subnets (ARTCRAFT_SUBNET, one private /24 each: uat
-# 172.28.240.0/24, production 172.29.240.0/24) are the only ranges from which
-# the launcher believes X-Forwarded-Email; Traefik no longer talks to the
-# launcher, only the gate does. The one-shot init and allowlist services sit on
-# that network too and exit; the gate is the only long-running request path.
-trusted_proxies = ["172.28.240.0/24", "172.29.240.0/24"]  # ARTCRAFT_SUBNET
+# 10.254.240.0/24, production 10.254.241.0/24) — outside Docker's default
+# address pools — are the only ranges from which the launcher believes
+# X-Forwarded-Email; Traefik no longer talks to the launcher, only the gate
+# does. The one-shot init and allowlist services sit on that network too and
+# exit; the gate is the only long-running request path.
+trusted_proxies = ["10.254.240.0/24", "10.254.241.0/24"]  # ARTCRAFT_SUBNET
 
 [updater]
 # Continue the schedule on startup: apps whose last successful check is older than
