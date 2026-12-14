@@ -316,8 +316,10 @@ All requests run inside the authenticated code-server session.
 - **Port proxy.** Accepted: a one-operator self-host stack reached through the
   IDE. A public route would be a separate deployment with its own proxy.
 - **Session expiry.** Sign in again and re-run the step. Nothing in the stated
-  deployment path depends on the session staying alive; a long operation is
-  still not assumed to survive one.
+  deployment path depends on the session staying alive. Measured afterwards:
+  across a sign-out and sign-in cycle the container reported `Up 10 minutes
+  (healthy)` and the proxy routes answered 200 again, so the process outlives
+  the session; only the terminal access does not.
 - **Dokploy file.** Not used here — its labels and network are Dokploy facts.
 - **Directories.** Create them, mode 2770, before the first `up`.
 
