@@ -18,8 +18,10 @@
 #     everyone.
 #   * `host` is reachable only from `gate`: it carries no Traefik labels and
 #     joins only the `gate` network, so the only request path to the launcher
-#     is `gate` -> `host:8080` over `gate`. The one-shot `init` and
-#     `allowlist` stay on `default` and exit.
+#     is `gate` -> `host:8080` over `gate`. All four services share the private
+#     `gate` network; no `default` network is declared, so Compose leaves a
+#     pre-existing one untouched (removing or redefining a network under
+#     attached containers makes a deploy fail).
 #   * `gate` is created by this file on first deploy with ARTCRAFT_SUBNET (one
 #     /24 per stack, see the `networks:` block at the end), so its subnet is
 #     ours from the start: the launcher trusts identity only from the two
@@ -103,6 +105,8 @@ services:
         limits:
           cpus: "0.1"
           memory: 32M
+    networks:
+      - gate
 
   # WHY THIS EXISTS: the launcher runs distroless and oauth2-proxy's image has
   # no shell, so neither can turn a comma-separated list into the
@@ -139,6 +143,8 @@ services:
         limits:
           cpus: "0.1"
           memory: 32M
+    networks:
+      - gate
 
   host:
     build: ./host
@@ -300,15 +306,15 @@ networks:
   # names both and a shared default bridge range would let an unrelated
   # container claim trust. No default: Compose stops with its own message
   # until ARTCRAFT_SUBNET is set.
-  # `gate` is created by this file on first deploy with ARTCRAFT_SUBNET;
-  # `default` is left to Docker because a pre-existing network keeps its
-  # subnet (Compose reuses it by name and ignores a changed IPAM config).
+  # `gate` is created by this file on first deploy with ARTCRAFT_SUBNET. No
+  # `default` network is declared here: all four services join `gate`, so
+  # Compose leaves a pre-existing `default` network untouched (removing or
+  # redefining a network under attached containers fails the deploy).
   gate:
     driver: bridge
     ipam:
       config:
         - subnet: ${ARTCRAFT_SUBNET:?set ARTCRAFT_SUBNET in the Dokploy environment}
-  default: {}
   # Created by Dokploy's installer (overlay, attachable) — Traefik owns it, so it is external.
   dokploy-network:
     external: true
