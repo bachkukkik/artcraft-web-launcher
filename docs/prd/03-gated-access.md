@@ -190,6 +190,16 @@ A pull request's parity gate is local, not on the runner: a missing variable
 name is caught by `bash tests/run.sh` before the PR opens and by the reviewer
 reading the diff, not by CI.
 
+## Deployment run order
+
+1. Fill the Dokploy environment: the seven names of the Assumptions.
+2. Deploy the stack and wait for `host` to report healthy.
+3. Point every Dokploy domain record of the stack at `gate`, port 4180
+   (`GET /api/compose.one?composeId=` shows `domains[]`). A record left on
+   `host:8080` routes the host name around the gate, and the launcher then
+   refuses the proxy as untrusted. Evidence: `docs/02-gated-deployments.md`.
+4. Run the three live checks below against the stack's host.
+
 ## Assumptions
 
 - [ASSUMPTION] The host name, its certificate and the redirect URI live in
