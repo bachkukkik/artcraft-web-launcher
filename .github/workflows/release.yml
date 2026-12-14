@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
 
 env:
-  IMAGE_NAME: ghcr.io/aureliob/artcraft-web-launcher
+  IMAGE_NAME: ghcr.io/bachkukkik/artcraft-web-launcher
 
 jobs:
   # Nothing is published unless the exact source passes formatting, lints and tests.

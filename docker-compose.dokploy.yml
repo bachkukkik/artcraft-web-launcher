@@ -1,0 +1,194 @@
+# Standalone Dokploy compose file — a COMPLETE file, NOT an override and NOT a merge target.
+# Dokploy runs ONE compose path, so it is run alone:
+#   -f docker-compose.dokploy.yml up -d --build --remove-orphans
+# (that exact string goes in the compose service's "Command" field).
+#
+# Differences from compose.yaml (this repo's local/self-host file, which stays authoritative
+# for self-hosting and is NOT modified by this one):
+#   * Joins the external `dokploy-network` so Dokploy's Traefik can route the public domain to
+#     the container port 8080, and publishes NO host port: two stacks of this repo (uat, main)
+#     run on the same Docker host, and a published 8080 would collide between them. Point the
+#     Dokploy domain record at container port 8080 instead.
+#   * Named volumes for the four writable directories (data, state, cache, work) instead of
+#     host bind mounts: Dokploy's compose user would create the host paths root-owned and lock
+#     the non-root container user out of its own data. Named volumes are also prefixed with the
+#     compose project name, which Dokploy derives from its own app directory — so the uat and
+#     main stacks never write into each other's data, and there is deliberately NO top-level
+#     `name:` key (pinning one would make both stacks share the same volumes).
+#   * A one-shot `init` service chowns those volumes to RUN_UID:RUN_GID with mode 2770 and
+#     completes before `host` starts (see the comment on that service).
+#   * The config directory becomes a read-only bind of ./deploy/config.dokploy.toml at
+#     /config/config.toml — the Dokploy variant of config.example.toml (trusted proxies set for
+#     Traefik). It is deliberately still a bind mount, not a volume: it is operator-authored
+#     content the server only reads.
+#   * deploy.resources.limits bound memory and CPU (see the comment on `host`).
+#
+# Every container hardening flag of the base file is preserved verbatim: init, read_only,
+# cap_drop ALL, no-new-privileges, non-root user, restart unless-stopped, tmpfs /tmp (1777,
+# 16m), group_add of the run gid, working_dir /srv/work, and the same healthcheck.
+#
+# Environment: Dokploy's Environment tab overrides every value below. RUN_UID and RUN_GID use
+# `:-` defaults (1000:1000) so this file validates and starts with no extra environment; the
+# remaining values fall back to the same defaults as compose.yaml / .env.example.
+#
+# Env-var reference: .env.example. In-container paths: compose.yaml.
+
+services:
+  # WHY THIS EXISTS: a fresh named volume is created root:root, but `host` runs as
+  # RUN_UID:RUN_GID with read_only: true and cannot chown its own directories. The server
+  # asserts its writable directories are owned by the run uid and have the setgid bit
+  # (`craft-host doctor`: "writable by <uid>:<gid> (…, setgid: new files inherit the group)"),
+  # i.e. mode 2770, so new files inherit the group instead of defaulting to the creator's.
+  # Only root can chown, so this one-shot runs as root, fixes the four volume mountpoints and
+  # exits; `host` waits for it via depends_on + service_completed_successfully.
+  #
+  # It does NOT recurse: a tree already written by another uid keeps its owners. After changing
+  # RUN_UID/RUN_GID on an existing stack, run a one-off `chown -R <uid>:<gid>` on the four
+  # volumes yourself.
+  #
+  # busybox, not the app image: `host` is distroless (gcr.io/distroless/static), so it ships no
+  # shell to run mkdir/chown with.
+  init:
+    image: busybox:1.37
+    restart: "no"
+    user: "0:0"
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      RUN_UID: ${RUN_UID:-1000}
+      RUN_GID: ${RUN_GID:-1000}
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        for dir in /srv/data /srv/state /srv/cache /srv/work; do
+            mkdir -p "$${dir}"
+            chown "$${RUN_UID}:$${RUN_GID}" "$${dir}"
+            chmod 2770 "$${dir}"
+            echo "init: $${dir} -> $${RUN_UID}:$${RUN_GID} mode 2770"
+        done
+    volumes:
+      - craft-data:/srv/data
+      - craft-state:/srv/state
+      - craft-cache:/srv/cache
+      - craft-work:/srv/work
+    deploy:
+      resources:
+        limits:
+          cpus: "0.1"
+          memory: 32M
+
+  host:
+    build: ./host
+    image: ${IMAGE:-ghcr.io/aureliob/artcraft-web-launcher:latest}
+    # --- hardening, identical to compose.yaml (do not relax) ---
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    user: "${RUN_UID:-1000}:${RUN_GID:-1000}"
+    group_add:
+      - "${SUPPLEMENTAL_GID:-${RUN_GID:-1000}}"
+    working_dir: /srv/work
+    tmpfs:
+      - /tmp:mode=1777,size=16m
+    # -----------------------------------------------------------
+    command: ["serve"]
+    # The run user cannot write to a root-owned volume, so the ownership fix must finish first.
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    environment:
+      FILE_UMASK: ${FILE_UMASK:-0022}
+      CRAFT_LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Used by `doctor` for its checks and preparation hints.
+      RUN_UID: ${RUN_UID:-1000}
+      RUN_GID: ${RUN_GID:-1000}
+      CRAFT_HOST_CONFIG_DIR: /config
+      CRAFT_HOST_DATA_DIR: /srv/data
+      CRAFT_HOST_STATE_DIR: /srv/state
+      CRAFT_HOST_CACHE_DIR: /srv/cache
+      CRAFT_HOST_WORK_DIR: /srv/work
+    volumes:
+      # Read-only config. A missing config.toml is fine — the loader maps NotFound to built-in
+      # defaults — but the file is in the repo, so `create_host_path: false` never fires.
+      - type: bind
+        source: ./deploy/config.dokploy.toml
+        target: /config/config.toml
+        read_only: true
+        bind:
+          create_host_path: false
+      # Writable state as named volumes (chowned by `init` above).
+      - type: volume
+        source: craft-data
+        target: /srv/data
+      - type: volume
+        source: craft-state
+        target: /srv/state
+      - type: volume
+        source: craft-cache
+        target: /srv/cache
+      - type: volume
+        source: craft-work
+        target: /srv/work
+    # No `ports:` — Traefik reaches 8080 over dokploy-network. `expose` documents the port for
+    # a Dokploy domain record; it publishes nothing on the host.
+    expose:
+      - "8080"
+    # Dokploy's generated domain-record routing did not match for this app: the public host
+    # answered with Traefik's own `404 page not found` even though the container was healthy on
+    # 8080. These labels are the explicit replacement — Traefik's docker provider reads them off
+    # the container itself, so routing no longer depends on Dokploy producing a matching router.
+    #
+    # Two routers on one Host is deliberate: Cloudflare terminates TLS in front of this origin,
+    # so the plain `web` router is the one that must answer, while `websecure` exists for a
+    # direct origin TLS request against Traefik's default certificate.
+    # No tls.certresolver on either router — an empty resolver is a known failure mode here: the
+    # router goes TLS-only on `web` and never matches.
+    #
+    # A comment cannot fix a router. If the host still 404s, the labels are not being read —
+    # check the docker provider (traefik.enable, dokploy-network, the container's labels),
+    # not this comment.
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "dokploy-network"
+      traefik.http.routers.artcraft-uat-http.rule: "Host(`artcraft-uat.bachkukkik.com`)"
+      traefik.http.routers.artcraft-uat-http.entrypoints: "web"
+      traefik.http.routers.artcraft-uat-http.service: "artcraft-uat"
+      traefik.http.routers.artcraft-uat-https.rule: "Host(`artcraft-uat.bachkukkik.com`)"
+      traefik.http.routers.artcraft-uat-https.entrypoints: "websecure"
+      traefik.http.routers.artcraft-uat-https.tls: "true"
+      traefik.http.routers.artcraft-uat-https.service: "artcraft-uat"
+      traefik.http.services.artcraft-uat.loadbalancer.server.port: "8080"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/craft-host", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    # Resource bounds, as the org convention requires: Dokploy runs the uat and main stacks on
+    # one host, so an unbounded updater (downloads extracted into DATA/CACHE) could starve the
+    # sibling stack and the Traefik in front of both.
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+    networks:
+      - default
+      - dokploy-network
+
+networks:
+  default: {}
+  # Created by Dokploy's installer (overlay, attachable) — Traefik owns it, so it is external.
+  dokploy-network:
+    external: true
+
+volumes:
+  # Project-scoped (Compose prefixes the Dokploy app's project name), so the uat and main
+  # stacks on one host keep separate data, accounts (state/users.sqlite3) and caches.
+  craft-data:
+  craft-state:
+  craft-cache:
+  craft-work:
