@@ -45,9 +45,10 @@ names.
 - **`docker-compose.dokploy.yml`** — the Dokploy stack is gated. A one-shot
   `allowlist` writes `ALLOWED_EMAILS` (comma-separated) to a volume; `gate`
   reads it and carries the Traefik labels (`ARTCRAFT_HOST`,
-  `ARTCRAFT_ROUTER`); `host` joins only the default network, has no labels and
-  publishes no port. The default network gets an explicit subnet from
-  `ARTCRAFT_SUBNET`.
+  `ARTCRAFT_ROUTER`); `host` joins only the `gate` network, has no labels and
+  publishes no port. `gate` is created by the file with the subnet from
+  `ARTCRAFT_SUBNET` (one per stack), because a pre-existing `default`
+  network keeps its Docker-assigned subnet.
 - **`deploy/config.dokploy.toml`** — `methods = ["proxy"]`,
   `apps = "signed-in"`, `[auth.proxy]` reads `X-Forwarded-Email` and
   `X-Forwarded-Groups`, and `trusted_proxies` is the two stack subnets
@@ -72,9 +73,10 @@ names.
 
 - **AC-DEPLOY-022** — The Dokploy stack routes the public host to the gate, not
   to `host`: the Traefik labels sit on `gate` only, and `host` has no labels
-  and its network list is `["default"]`.
+  and its network list is `["gate"]`, a network this file creates with the
+  subnet from `ARTCRAFT_SUBNET`.
   _Verify:_ the config-model command below prints `gate` with 10 labels and
-  `host` with 0, on `['default']`.
+  `host` with 0, on `['gate']`.
 
 - **AC-DEPLOY-023** — The launcher configuration for the Dokploy stack trusts
   only the two stack subnets and takes identity from the gate:
