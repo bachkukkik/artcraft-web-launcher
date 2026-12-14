@@ -6,8 +6,10 @@
 #
 # Tier 1 runs cargo inside host — the same three commands the rust job of
 # .github/workflows/ci.yml runs. Tier 2 runs the three audit scripts and reports
-# each one's real exit code; only a gate wired strict in CI can fail the tier
-# (see docs/gaps/01-scaffold-gates.md for the wiring and the evidence).
+# each one's real exit code, plus the gate env parity check; only a gate wired
+# strict in CI can fail the tier (see docs/gaps/01-scaffold-gates.md for the
+# wiring and the evidence). The parity check is local-only: CI does not run it
+# (the workflow is owned outside coding tasks).
 # Tier 3 needs Docker with Compose v2 and is the only tier that is skipped
 # rather than failed when its prerequisite is absent: it is opt-in, and a
 # missing container runtime says nothing about the code.
@@ -90,6 +92,7 @@ fi
 echo
 echo "==> Tier 2/3: doctrine audits (scripts/)"
 tier_fail=0
+gate_parity_failed=0
 audit_run() {  # audit_run <script> <wiring> [args...]
   local script="$1" wiring="$2"
   shift 2
@@ -117,12 +120,46 @@ audit_run() {  # audit_run <script> <wiring> [args...]
 audit_run scripts/audit-chars.py "$GATE_CHARS"
 audit_run scripts/audit-size.py "$GATE_SIZE"
 audit_run scripts/audit_pyramid.py "$GATE_PYRAMID"
+# Gate parity: the optional sign-in overlay may only interpolate variables a
+# fresh .env (copied from .env.example) already names, or `:?` turns enabling
+# it into a start-up failure nobody can diagnose.
+echo "--- gate env parity (compose.gate.yaml against .env.example)"
+if [ ! -f compose.gate.yaml ] || [ ! -f .env.example ]; then
+  gate_files_missing=""
+  [ -f compose.gate.yaml ] || gate_files_missing="compose.gate.yaml"
+  if [ ! -f .env.example ]; then
+    gate_files_missing="${gate_files_missing:+$gate_files_missing, }"
+    gate_files_missing="${gate_files_missing}.env.example"
+  fi
+  echo "    FAIL  missing file(s): $gate_files_missing"
+  tier_fail=1
+  gate_parity_failed=1
+else
+  gate_used=$(grep -oE '\$\{[A-Z0-9_]+' compose.gate.yaml | tr -d '${' \
+    | sort -u || true)
+  gate_named=$(grep -oE '^#?[A-Z0-9_]+=' .env.example | cut -d= -f1 \
+    | sed 's/^#//' | sort -u)
+  gate_missing=$(comm -23 <(printf '%s\n' "$gate_used") \
+    <(printf '%s\n' "$gate_named"))
+  if [ -z "$gate_missing" ]; then
+    echo "    PASS  every variable compose.gate.yaml interpolates is named"
+  else
+    echo "    FAIL  missing from .env.example:"
+    printf '          %s\n' $gate_missing
+    tier_fail=1
+    gate_parity_failed=1
+  fi
+fi
 if [ "$GATE_SIZE" = off ] || [ "$GATE_PYRAMID" = off ]; then
   echo "    note: a gate wired off is reported here but does not fail this tier"
   echo "          or CI — evidence and Resolution: docs/gaps/01-scaffold-gates.md"
 fi
 if [ "$tier_fail" -eq 0 ]; then
-  report audit PASS "chars=$GATE_CHARS size=$GATE_SIZE pyramid=$GATE_PYRAMID"
+  report audit PASS \
+    "chars=$GATE_CHARS size=$GATE_SIZE pyramid=$GATE_PYRAMID gate-env=pass"
+elif [ "$gate_parity_failed" -eq 1 ]; then
+  report audit FAIL "gate env parity check failed"
+  fail=1
 else
   report audit FAIL "a strict gate failed"
   fail=1

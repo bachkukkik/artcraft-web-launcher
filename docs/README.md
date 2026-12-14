@@ -120,3 +120,4 @@ on an existing corpus is owned by
 | 01 | [Scaffold gates](gaps/01-scaffold-gates.md) | measured, wiring recorded |
 | 02 | [Scaffold adoption](gaps/02-scaffold-adoption.md) | resolved |
 | 03 | [UAT routing](gaps/03-uat-routing.md) | resolved — explicit labels |
+| 04 | [Gate env parity](gaps/04-gate-env-parity.md) | open — local-only check |

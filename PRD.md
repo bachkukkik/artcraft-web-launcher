@@ -52,6 +52,8 @@ In scope, in one change:
   deployment intent — branch, variables, domain, health signal.
 - [`docs/prd/02-agentic-scaffold.md`](docs/prd/02-agentic-scaffold.md): the
   scaffold intent — entry points, document stages, gate wiring.
+- [`docs/prd/03-gated-access.md`](docs/prd/03-gated-access.md): the sign-in
+  gate intent — per-deployment oauth2-proxy gate, allow-list, Dokploy routing.
 
 ## Non-goals
 

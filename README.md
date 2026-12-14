@@ -136,7 +136,8 @@ The binary is `craft-host`. With Compose, run it as `docker compose exec host cr
 
 ## Documentation
 
-- [Installation](docs/install.md): directories, Unraid, `docker run`, standalone binary, HTTPS
+- [Installation](docs/install.md): directories, Unraid, `docker run`,
+  standalone binary, HTTPS, [sign-in gate](docs/install.md#sign-in-gate)
 - [Configuration reference](docs/configuration.md)
 - [Sign-in and administration](docs/admin.md)
 - [Users, groups and permissions](docs/permissions.md)
@@ -168,6 +169,7 @@ cargo test --test compose -- --ignored --nocapture  # Docker Compose end-to-end 
 ├── README.md              # this file
 ├── compose.yaml           # the `host` service
 ├── compose.logs.yaml      # optional log mount
+├── compose.gate.yaml      # optional sign-in gate (oauth2-proxy)
 ├── .env.example           # deployment variables: IDs, directories, port
 ├── config.example.toml    # annotated configuration, every setting
 ├── host/                  # Rust crate `craft-host` and its image

@@ -216,6 +216,8 @@ Roles follow the group rules above, per request; proxy identities are not stored
 Identity headers are believed **only** from peers in `trusted_proxies`; a request from any other
 address gets 403 regardless of its headers. Make sure the proxy overwrites these headers and that
 the port is not reachable around it.
+For a ready-made gate — oauth2-proxy with Google sign-in and a per-deployment
+e-mail allow-list — see the [sign-in gate](install.md#sign-in-gate).
 
 ## Same origin as the apps
 
