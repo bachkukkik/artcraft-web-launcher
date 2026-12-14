@@ -46,9 +46,10 @@ names.
   `allowlist` writes `ALLOWED_EMAILS` (comma-separated) to a volume; `gate`
   reads it and carries the Traefik labels (`ARTCRAFT_HOST`,
   `ARTCRAFT_ROUTER`); `host` joins only the `gate` network, has no labels and
-  publishes no port. `gate` is created by the file with the subnet from
-  `ARTCRAFT_SUBNET` (one per stack), because a pre-existing `default`
-  network keeps its Docker-assigned subnet.
+  publishes no port. All four services share `gate`, created by the file with
+  the subnet from `ARTCRAFT_SUBNET` (one per stack); the file declares no
+  `default` network, so Compose never redefines a pre-existing one under
+  attached containers, which makes a deploy fail.
 - **`deploy/config.dokploy.toml`** — `methods = ["proxy"]`,
   `apps = "signed-in"`, `[auth.proxy]` reads `X-Forwarded-Email` and
   `X-Forwarded-Groups`, and `trusted_proxies` is the two stack subnets
