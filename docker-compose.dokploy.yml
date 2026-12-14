@@ -17,12 +17,14 @@
 #     whitespace- or comma-only list yields an empty file, which refuses
 #     everyone.
 #   * `host` is reachable only from `gate`: it carries no Traefik labels and
-#     joins only the default network (as do the one-shot `init` and
-#     `allowlist`, which exit), so the launcher's port is not routable from
-#     outside.
-#   * The compose `default` network gets an explicit subnet from
-#     ARTCRAFT_SUBNET (one /24 per stack, see the `networks:` block at the
-#     end): the launcher trusts identity only from this network.
+#     joins only the `gate` network, so the only request path to the launcher
+#     is `gate` -> `host:8080` over `gate`. The one-shot `init` and
+#     `allowlist` stay on `default` and exit.
+#   * `gate` is created by this file on first deploy with ARTCRAFT_SUBNET (one
+#     /24 per stack, see the `networks:` block at the end), so its subnet is
+#     ours from the start: the launcher trusts identity only from the two
+#     stack subnets, and a pre-existing network reused by name would keep a
+#     Docker-assigned subnet instead.
 #   * Named volumes for the four writable directories (data, state, cache, work)
 #     instead of host bind mounts: Dokploy's compose user would create the host
 #     paths root-owned and lock the non-root container user out of its own data.
@@ -193,8 +195,8 @@ services:
         source: craft-work
         target: /srv/work
     # No `ports:` and no Traefik labels: the public route is on `gate`. This
-    # port is reachable only from `gate`, over the compose `default` network;
-    # `expose` documents it for that upstream and publishes nothing on the host.
+    # port is reachable only from `gate`, over the `gate` network; `expose`
+    # documents it for that upstream and publishes nothing on the host.
     expose:
       - "8080"
     healthcheck:
@@ -212,7 +214,7 @@ services:
           cpus: "2.0"
           memory: 1G
     networks:
-      - default
+      - gate
 
   # The public route: oauth2-proxy signs people in with Google, then forwards to
   # `host`. It is the only service on `dokploy-network`, so nothing else is
@@ -285,7 +287,7 @@ services:
           cpus: "0.5"
           memory: 128M
     networks:
-      - default
+      - gate
       - dokploy-network
 
 networks:
@@ -296,10 +298,15 @@ networks:
   # trusted_proxies in deploy/config.dokploy.toml names both and a shared
   # default bridge range would let an unrelated container claim trust. No
   # default: Compose stops with its own message until ARTCRAFT_SUBNET is set.
-  default:
+  # `gate` is created by this file on first deploy with ARTCRAFT_SUBNET;
+  # `default` is left to Docker because a pre-existing network keeps its
+  # subnet (Compose reuses it by name and ignores a changed IPAM config).
+  gate:
+    driver: bridge
     ipam:
       config:
         - subnet: ${ARTCRAFT_SUBNET:?set ARTCRAFT_SUBNET in the Dokploy environment}
+  default: {}
   # Created by Dokploy's installer (overlay, attachable) — Traefik owns it, so it is external.
   dokploy-network:
     external: true
