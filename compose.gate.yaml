@@ -1,0 +1,89 @@
+# Optional: a Google sign-in gate (oauth2-proxy) in front of the launcher.
+# Enable with COMPOSE_FILE=compose.yaml:compose.gate.yaml in .env; an operator
+# already using compose.logs.yaml writes
+# COMPOSE_FILE=compose.yaml:compose.gate.yaml:compose.logs.yaml; add a
+# throwaway https URL with --profile quick-tunnel.
+#
+# The gate forwards the signed-in e-mail to the launcher as X-Forwarded-Email,
+# so config.toml under CONFIG_DIR must trust it, in three blocks:
+#   [server]
+#   trusted_proxies = ["<GATE_SUBNET>"]
+#   [auth]
+#   methods = ["proxy"]
+#   apps = "signed-in"
+#   [auth.proxy]
+#   user_header = "X-Forwarded-Email"
+#   groups_header = "X-Forwarded-Groups"
+# The launcher accepts an asserted identity only from a trusted peer, so
+# trusted_proxies must name this gate network or the header is ignored.
+# With [admin] enabled = true, proxy sign-in also needs a non-empty
+# admin_users or admin_groups.
+#
+# ALLOW_LIST_FILE: one e-mail per line, '#' starts a comment. The file must
+# already exist and be readable by the gate container's non-root user
+# (create_host_path is false). The pinned gate image runs as uid 65532, so
+# the file must be readable by that user (e.g. mode 0644).
+#
+# --profile quick-tunnel publishes a throwaway https URL. The tunnel name is
+# random and known only after the first `up`, so OAUTH2_PROXY_REDIRECT_URL
+# starts as a placeholder; then read the URL from
+# `docker compose --profile quick-tunnel logs tunnel`, put it into
+# OAUTH2_PROXY_REDIRECT_URL, register
+# https://<name>.trycloudflare.com/oauth2/callback as an authorised redirect
+# URI of the Google OAuth client, and recreate the gate. Every tunnel recreate
+# repeats this.
+services:
+  host:
+    # WHY: the launcher is reachable only through the gate. Compose merges
+    # ports by (host_ip, target, published), so a replacement entry would
+    # not replace the base publish; !reset drops the list entirely. PORT and
+    # BIND_ADDRESS still configure the base file but publish nothing here;
+    # a direct publish for debugging would bypass the gate.
+    ports: !reset []
+    networks: [gate]
+  gate:
+    # Digest pin: the oauth2-proxy build other stacks in this org run.
+    image: quay.io/oauth2-proxy/oauth2-proxy@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    ports:
+    - "${GATE_BIND_ADDRESS:-127.0.0.1}:${GATE_PORT:?set GATE_PORT in .env}:4180"
+    environment:
+      OAUTH2_PROXY_PROVIDER: google
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_UPSTREAMS: http://host:8080
+      OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE: /etc/oauth2-proxy/emails.txt
+      OAUTH2_PROXY_COOKIE_NAME: ${OAUTH2_PROXY_COOKIE_NAME:-_oauth2_proxy_artcraft}
+      OAUTH2_PROXY_CLIENT_ID: ${OAUTH2_PROXY_CLIENT_ID:?set OAUTH2_PROXY_CLIENT_ID in .env}
+      OAUTH2_PROXY_CLIENT_SECRET: ${OAUTH2_PROXY_CLIENT_SECRET:?set OAUTH2_PROXY_CLIENT_SECRET in .env}
+      OAUTH2_PROXY_REDIRECT_URL: ${OAUTH2_PROXY_REDIRECT_URL:?set OAUTH2_PROXY_REDIRECT_URL in .env}
+      OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_PROXY_COOKIE_SECRET:?set OAUTH2_PROXY_COOKIE_SECRET in .env}
+    volumes:
+      - type: bind
+        source: ${ALLOW_LIST_FILE:?set ALLOW_LIST_FILE in .env}
+        target: /etc/oauth2-proxy/emails.txt
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [gate]
+    depends_on: [host]
+  tunnel:
+    # Pinned like the oauth2-proxy digest: it runs on the gate's network.
+    image: cloudflare/cloudflared:2026.12.0
+    profiles: [quick-tunnel]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://gate:4180
+    networks: [gate]
+    depends_on: [gate]
+networks:
+  gate:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${GATE_SUBNET:?set GATE_SUBNET in .env}
