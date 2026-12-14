@@ -52,7 +52,7 @@ names.
 - **`deploy/config.dokploy.toml`** — `methods = ["proxy"]`,
   `apps = "signed-in"`, `[auth.proxy]` reads `X-Forwarded-Email` and
   `X-Forwarded-Groups`, and `trusted_proxies` is the two stack subnets
-  `172.28.240.0/24` and `172.29.240.0/24`.
+  `10.254.240.0/24` and `10.254.241.0/24`.
 - **`tests/run.sh`** — Tier 2 check *gate env parity*: every variable
   `compose.gate.yaml` interpolates is named in `.env.example`. Local only.
 - **`.env.example`** — a commented `# Sign-in gate` block, names only.
@@ -82,7 +82,7 @@ names.
   only the two stack subnets and takes identity from the gate:
   `methods = ["proxy"]`, `apps = "signed-in"`,
   `user_header = "X-Forwarded-Email"`,
-  `trusted_proxies = ["172.28.240.0/24", "172.29.240.0/24"]`.
+  `trusted_proxies = ["10.254.240.0/24", "10.254.241.0/24"]`.
   _Verify:_ the `tomllib` command below.
 
 - **AC-DEPLOY-024** — A signed-in address on the allow-list reaches the
@@ -195,8 +195,8 @@ reading the diff, not by CI.
   Dokploy and in the Google OAuth client, not in the repository. The host
   `artcraft-uat.bachkukkik.com` is the observed UAT host recorded in
   `docs/01-uat-deployment.md`.
-- [ASSUMPTION] `ARTCRAFT_SUBNET` is `172.28.240.0/24` for `uat` and
-  `172.29.240.0/24` for production; the mapping is an operational choice and
+- [ASSUMPTION] `ARTCRAFT_SUBNET` is `10.254.240.0/24` for `uat` and
+  `10.254.241.0/24` for production; the mapping is an operational choice and
   `deploy/config.dokploy.toml` names both ranges.
 - [ASSUMPTION] The Google OAuth client, its redirect URIs and
   `ALLOWED_EMAILS` are Dokploy environment values. The repository names the

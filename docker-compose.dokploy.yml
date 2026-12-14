@@ -292,12 +292,14 @@ services:
 
 networks:
   # WHY an explicit subnet: the two stacks of this repo share one Docker host,
-  # so each needs its own private /24 (uat 172.28.240.0/24, production
-  # 172.29.240.0/24). The launcher trusts both stack subnets (one config file
-  # serves both stacks; Docker bridge isolation keeps the stacks apart), so
-  # trusted_proxies in deploy/config.dokploy.toml names both and a shared
-  # default bridge range would let an unrelated container claim trust. No
-  # default: Compose stops with its own message until ARTCRAFT_SUBNET is set.
+  # so each needs its own private /24 (uat 10.254.240.0/24, production
+  # 10.254.241.0/24) — outside Docker's default address pools, so the subnet
+  # does not overlap networks the host already has. The launcher trusts both
+  # stack subnets (one config file serves both stacks; Docker bridge isolation
+  # keeps the stacks apart), so trusted_proxies in deploy/config.dokploy.toml
+  # names both and a shared default bridge range would let an unrelated
+  # container claim trust. No default: Compose stops with its own message
+  # until ARTCRAFT_SUBNET is set.
   # `gate` is created by this file on first deploy with ARTCRAFT_SUBNET;
   # `default` is left to Docker because a pre-existing network keeps its
   # subnet (Compose reuses it by name and ignores a changed IPAM config).

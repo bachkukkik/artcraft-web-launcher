@@ -228,7 +228,7 @@ Set these in `.env`:
 
 ```dotenv
 COMPOSE_FILE=compose.yaml:compose.gate.yaml
-GATE_SUBNET=172.28.0.0/24
+GATE_SUBNET=10.254.250.0/24
 GATE_PORT=4180
 #GATE_BIND_ADDRESS=127.0.0.1
 ALLOW_LIST_FILE=/srv/craft-apps/gate/allow-list.txt
@@ -272,7 +272,7 @@ The launcher accepts an asserted identity only from a trusted peer, so
 
 ```toml
 [server]
-trusted_proxies = ["172.28.0.0/24"]   # GATE_SUBNET
+trusted_proxies = ["10.254.250.0/24"]   # GATE_SUBNET
 
 [auth]
 methods = ["proxy"]
