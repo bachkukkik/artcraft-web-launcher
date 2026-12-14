@@ -1,3 +1,28 @@
 /host/target/
 /.env
 /local/
+
+# Agent scratch space (funnel stage 1). scratchpads/ holds probe output, drafts and
+# other throwaway files and stays deletable at any time; only the placeholder is
+# tracked so the directory survives a clone. Contents are never part of the record.
+scratchpads/*
+!scratchpads/.gitkeep
+
+# Credentials are never tracked — only their .example shapes are (see AGENTS.md).
+# The real .env is ignored above as one specific path; its variants and key material
+# are covered here so a stray copy cannot land in the tree.
+.credentials/*
+!.credentials/*.example
+!.credentials/*.example.*
+*.pem
+*.key
+*.p12
+
+# Code graph cache. The index under .codegraph/ is regenerated from the source and is
+# never a source of truth, so it does not belong in the history.
+.codegraph/
+
+# Python bytecode. Running scripts/ or the test helpers writes __pycache__/; those
+# files are build output, not source, and previously one of them was tracked by mistake.
+__pycache__/
+*.py[cod]

@@ -154,3 +154,134 @@ cargo test --test compose -- --ignored --nocapture  # Docker Compose end-to-end 
 ```
 
 `docker compose build` in the repository root builds the image locally.
+
+## Repository Structure
+
+```
+.
+├── AGENTS.md              # agent instruction entry point — read first
+├── CLAUDE.md              # symlink → AGENTS.md
+├── PRD.md                 # intent index; topic PRDs in docs/prd/
+├── README.md              # this file
+├── compose.yaml           # the `host` service
+├── compose.logs.yaml      # optional log mount
+├── .env.example           # deployment variables: IDs, directories, port
+├── config.example.toml    # annotated configuration, every setting
+├── host/                  # Rust crate `craft-host` and its image
+│   ├── Cargo.toml
+│   ├── Dockerfile
+│   ├── src/               # server, updater, admin, CLI
+│   ├── assets/            # launcher, admin and sign-in pages, compiled in
+│   └── tests/             # unit, lifecycle, HTTP and Compose suites
+├── docs/                  # product guides, verified records, gap records
+│   ├── README.md          # documentation map and verdict catalog
+│   ├── gaps/              # observed divergences, transient by design
+│   └── images/            # screenshots the guides embed
+├── kb/                    # knowledge base; sources in kb/raw/, catalog in
+│                          # kb/index.md
+├── tests/
+│   └── run.sh             # the test tiers (--with-e2e adds the stack)
+├── scripts/               # audit-chars.py, audit-size.py, audit_pyramid.py,
+│                          # sync-craft-launcher.py
+├── .agents/               # canonical skills and plugins for this repo
+│   ├── skills/
+│   └── plugins/
+├── .claude/               # skills/ and plugins/ → symlinks into .agents/
+├── unraid/                # Unraid container template
+├── .github/
+│   ├── copilot-instructions.md   # symlink → ../AGENTS.md
+│   └── workflows/         # ci, release, smoke, sources-readonly
+└── scratchpads/           # agent scratch space, gitignored
+```
+
+Some entries describe where a file belongs rather than what a given commit
+contains: `AGENTS.md`, `PRD.md`, `kb/` and `.agents/` are part of the layout
+this branch introduces. A path in this tree is a rule about the repository, not
+a snapshot of the last checkout.
+
+## Harness Support
+
+`AGENTS.md` is the one instruction file. Every other harness entry point is a
+symlink to it, so adding a harness never forks the instructions and two agents
+working in the same clone cannot read different rules:
+
+| Harness | Entry point |
+| --- | --- |
+| Hermes | `AGENTS.md`, read natively |
+| Claude Code | `CLAUDE.md`, a symlink to `AGENTS.md` |
+| Copilot | `.github/copilot-instructions.md`, a symlink |
+| Anything else | `AGENTS.md` itself |
+
+Repo-scoped skills live in `.agents/skills/`; `.claude/skills` is a symlink to
+it, and a harness with no skill mechanism pastes the skill's `SKILL.md` into
+the prompt instead.
+
+Adding a harness is two links, never a copy:
+
+```sh
+ln -s AGENTS.md <entry-file>
+ln -s ../.agents/skills <vendor-dir>/skills
+```
+
+**Windows:** run `git config core.symlinks true` before cloning. Without it the
+entry points land as small text files holding a path instead of a link, and
+every harness reads a one-line file where the instructions should be.
+
+A copied entry point is a defect, not a variant: it drifts from `AGENTS.md` and
+nothing notices. The `doctrine` job in `ci.yml` checks that each entry point
+resolves and that `.gitignore` hides none of `AGENTS.md`, `docs/`, `kb/` or
+`.github/` — an ignore rule for any of them empties the layout for the next
+agent working from a fresh clone.
+
+## Testing
+
+One entry point runs the tiers:
+
+```sh
+bash tests/run.sh              # Rust gates (fmt, clippy, test) + audits
+bash tests/run.sh --with-e2e   # also builds the compose stack and smokes it
+```
+
+| Tier | Runs | Fails when |
+| --- | --- | --- |
+| rust | `cargo fmt --check`, `clippy`, `test` | any fails, or cargo is absent |
+| audit | the three audit scripts | a gate wired strict fails |
+| e2e | builds and smokes the stack | the stack fails; no Docker: skipped |
+
+An absent toolchain is a FAIL, not a SKIP: a tier that claims to verify Rust
+and could not run has verified nothing. Only the e2e tier is skipped when its
+prerequisite is missing, because a missing container runtime says nothing about
+the code. The three machine gates also run standalone:
+
+```sh
+python3 scripts/audit-chars.py         # 80-column prose width
+python3 scripts/audit-size.py          # 20 KB per tracked file
+python3 scripts/audit_pyramid.py       # codebase, static analysis, verification
+```
+
+All three report findings on this repository today. `audit-chars.py` is wired
+advisory, and `audit-size.py` and `audit_pyramid.py` are wired off; the
+measured numbers, the reason and the Resolution for each are in
+[the documentation map](docs/README.md#verdict-catalog) and
+[gap 02](docs/gaps/02-scaffold-adoption.md). The Rust suites are also runnable
+directly from the crate — see [Development](#development).
+
+## Documentation Layers
+
+Three layers coexist, each with one index:
+
+| Layer | Where | Index |
+| --- | --- | --- |
+| Intent — what we plan | `PRD.md`, `docs/prd/` | `PRD.md` |
+| Knowledge — sourced facts | `kb/`, `kb/raw/` | `kb/index.md` |
+| Reality — measured | `docs/`, `docs/gaps/` | [this catalog](docs/README.md) |
+
+The eight guides listed under [Documentation](#documentation) remain the product
+documentation: they are normative for behaviour, they keep their names, and a
+new verified record is added beside them as `docs/NN-slug.md` with a row in
+[docs/README.md](docs/README.md). Gaps between intent and reality live in
+`docs/gaps/` and are transient — each one names its Resolution and closes when
+that Resolution lands.
+
+If a piece of writing fits none of the three layers, it belongs in a GitHub
+issue, not in a new file at the root.

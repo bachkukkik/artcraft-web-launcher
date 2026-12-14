@@ -26,3 +26,176 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Added lines only: a credential that already lives in history is not this
+      # change's fault, and a whole-tree grep on every PR would drown in the
+      # vendored catalogue and icon assets under host/assets/.
+      - name: Scan added lines for credential-shaped strings
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/patterns.txt" <<'PATTERNS'
+          gh[pousr]_[A-Za-z0-9]{36}
+          github_pat_[A-Za-z0-9_]{22,}
+          AKIA[0-9A-Z]{16}
+          ASIA[0-9A-Z]{16}
+          AIza[0-9A-Za-z_-]{35}
+          xox[abposr]-[A-Za-z0-9-]{10,}
+          sk-[A-Za-z0-9]{20,}
+          -----BEGIN [A-Z ]*PRIVATE KEY-----
+          eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}
+          PATTERNS
+          cat > "$RUNNER_TEMP/patterns-ci.txt" <<'PATTERNS'
+          (api[_-]?key|apikey|secret|token|passw(or)?d|private[_-]?key|client[_-]?secret)[[:space:]]*[:=][[:space:]]*["'][A-Za-z0-9/+_.=-]{12,}["']
+          PATTERNS
+
+          empty_tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+          base="$empty_tree"
+          if [ -n "${PR_BASE:-}" ] && git cat-file -e "${PR_BASE}^{commit}" 2>/dev/null; then
+            base="$PR_BASE"
+          elif [ -n "${PUSH_BEFORE:-}" ] && [ -n "${PUSH_BEFORE//0/}" ] \
+            && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            base="$PUSH_BEFORE"
+          elif git cat-file -e "${HEAD_SHA}^^{commit}" 2>/dev/null; then
+            base="${HEAD_SHA}^"
+          fi
+          echo "diff base: $base -> $HEAD_SHA"
+
+          added="$RUNNER_TEMP/added.txt"
+          : > "$added"
+          while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            git diff --unified=0 --no-color "$base" "$HEAD_SHA" -- "$f" \
+              | grep -E '^\+' | grep -v '^+++ ' | cut -c2- \
+              | awk -v f="$f" '{ printf "%s: %s\n", f, $0 }' >> "$added" || true
+          done < <(git diff --name-only "$base" "$HEAD_SHA")
+
+          hits="$RUNNER_TEMP/hits.txt"
+          : > "$hits"
+          probe() {
+            grep -nE -f "$RUNNER_TEMP/patterns.txt" "$added" >> "$hits" || true
+          }
+          probe
+          grep -niE -f "$RUNNER_TEMP/patterns-ci.txt" "$added" >> "$hits" || true
+
+          if [ -s "$hits" ]; then
+            echo "::error::credential-shaped string(s) in the added lines:"
+            sort -u "$hits"
+            echo "Remove the value, rotate it, and read it from a secret store."
+            exit 1
+          fi
+          echo "OK: no credential-shaped string in $(wc -l < "$added") added lines"
+
+  doctrine:
+    name: Doctrine
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      # Every check prints its own PASS/FAIL line before the job decides, so a
+      # red run names exactly which invariant broke and what it read instead.
+      - name: Assert the harness structure is intact
+        run: |
+          set -uo pipefail
+          fail=0
+          pass() { printf 'PASS  %s\n' "$1"; }
+          die() { printf 'FAIL  %s\n' "$1"; fail=1; }
+
+          # 1. CLAUDE.md is an alias of AGENTS.md, never a second copy to update.
+          agents=$(readlink -f AGENTS.md 2>/dev/null || true)
+          claude=$(readlink -f CLAUDE.md 2>/dev/null || true)
+          if [ -L CLAUDE.md ] && [ -n "$agents" ] && [ "$claude" = "$agents" ]; then
+            pass "CLAUDE.md is a symlink resolving to AGENTS.md"
+          else
+            die "CLAUDE.md is not a symlink to AGENTS.md (readlink: $(readlink CLAUDE.md 2>/dev/null || echo missing))"
+          fi
+
+          # 2. The Copilot instructions are the same one document, not a fork.
+          copilot=$(readlink -f .github/copilot-instructions.md 2>/dev/null || true)
+          if [ -L .github/copilot-instructions.md ] && [ -n "$agents" ] \
+            && [ "$copilot" = "$agents" ]; then
+            pass ".github/copilot-instructions.md is a symlink resolving to ../AGENTS.md"
+          else
+            die ".github/copilot-instructions.md is not a symlink to ../AGENTS.md (readlink: $(readlink .github/copilot-instructions.md 2>/dev/null || echo missing))"
+          fi
+
+          # 3. The Claude skills directory resolves into .agents/skills, so one
+          #    skill set serves both harnesses.
+          inside() {  # inside <path> <root>
+            local p
+            p=$(readlink -f "$1" 2>/dev/null) || return 1
+            [ -n "$p" ] && { [ "$p" = "$2" ] || [ "${p#"$2"/}" != "$p" ]; }
+          }
+          skills_root=$(readlink -f .agents/skills 2>/dev/null || true)
+          skills_ok=0
+          if [ -n "$skills_root" ] && inside .claude/skills "$skills_root"; then
+            skills_ok=1
+          elif [ -n "$skills_root" ] && [ -d .claude/skills ] \
+            && [ -n "$(ls -A .claude/skills 2>/dev/null)" ]; then
+            skills_ok=1
+            for entry in .claude/skills/*; do
+              inside "$entry" "$skills_root" || skills_ok=0
+            done
+          fi
+          if [ "$skills_ok" -eq 1 ]; then
+            pass ".claude/skills resolves into .agents/skills"
+          else
+            die ".claude/skills does not resolve into .agents/skills (readlink: $(readlink .claude/skills 2>/dev/null || echo missing); target: ${skills_root:-missing})"
+          fi
+
+          # 4. .gitignore must not hide a document the harness reads.
+          for path in AGENTS.md docs/ kb/ .github/ tests/ .agents/ PRD.md; do
+            if git check-ignore -q --no-index "$path"; then
+              die ".gitignore hides $path ($(git check-ignore -v --no-index "$path"))"
+            else
+              pass ".gitignore does not hide $path"
+            fi
+          done
+
+          # 5. The machine gates of this repo are present and runnable.
+          for gate in tests/run.sh scripts/audit-chars.py scripts/audit-size.py \
+            scripts/audit_pyramid.py; do
+            if [ -f "$gate" ]; then
+              pass "$gate exists"
+            else
+              die "$gate is missing"
+            fi
+          done
+          if [ -x tests/run.sh ]; then
+            pass "tests/run.sh is executable"
+          else
+            die "tests/run.sh is not executable (git update-index --chmod=+x tests/run.sh)"
+          fi
+
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::doctrine: the harness structure is broken — see the FAIL lines above"
+            exit 1
+          fi
+          echo "doctrine: all checks passed"
+
+      # Advisory gate, and the only audit script wired at all. It reports several
+      # hundred over-wide lines: docs/ is written to a wider margin than 80
+      # columns. CI reports the number so a reflow can be aimed, but it does not
+      # gate until the corpus is reflowed. audit-size.py and audit_pyramid.py are
+      # NOT wired: neither has an advisory flag, and both fail on first contact
+      # with this repo (37 tracked files over the 20 KB prose cap, mostly binary
+      # assets and Rust; findings in .env.example/.gitignore, owned elsewhere).
+      # Evidence and Resolutions: docs/gaps/01-scaffold-gates.md.
+      - name: Audit 80-column prose width (advisory, never fails)
+        run: python3 scripts/audit-chars.py --advisory
