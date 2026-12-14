@@ -111,9 +111,12 @@ for new apps. To update the launcher itself:
 docker compose pull && docker compose up -d
 ```
 
-Images are published as `ghcr.io/aureliob/artcraft-web-launcher` with the tags `latest`, `X.Y`
-(newest patch of a minor version, e.g. `0.4`) and `X.Y.Z`; `edge` follows the main branch. Set
-`IMAGE` in `.env` to pin one. Releases, state and accounts are kept across updates; see
+This repository publishes its own image at
+`ghcr.io/bachkukkik/artcraft-web-launcher`, with the tags `latest`, `X.Y`
+(newest patch of a minor version, e.g. `0.4`) and `X.Y.Z`; `edge` follows the
+main branch. The upstream project's image stays the default `IMAGE` value in
+`compose.yaml`, for anyone who does not build locally. Set `IMAGE` in `.env`
+to pin one. Releases, state and accounts are kept across updates; see
 [operations](docs/operations.md) for backups.
 
 ## Command line

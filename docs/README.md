@@ -65,6 +65,7 @@ layer may cite it as evidence until it exists.
 | 80-column width | `partial` — advisory | `python3 scripts/audit-chars.py` |
 | 20 KB per file | `not enforced` — off | `python3 scripts/audit-size.py` |
 | Pyramid findings | `not enforced` — off | `python3 scripts/audit_pyramid.py` |
+| UAT stack | `partial` — push deploy missed once | `curl -sS https://artcraft-uat.bachkukkik.com/healthz` |
 
 What each command returned:
 
@@ -117,3 +118,4 @@ on an existing corpus is owned by
 | --- | --- | --- |
 | 01 | [Scaffold gates](gaps/01-scaffold-gates.md) | measured, wiring recorded |
 | 02 | [Scaffold adoption](gaps/02-scaffold-adoption.md) | resolved |
+| 03 | [UAT routing](gaps/03-uat-routing.md) | resolved — explicit labels |
