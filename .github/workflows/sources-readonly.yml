@@ -1,0 +1,84 @@
+name: kb/raw read-only check
+
+# kb/raw/ is Layer 1 of the knowledge base: immutable source material. A new
+# source may always be ADDED; an existing one is never edited in place and never
+# deleted. This check enforces that structurally instead of by instruction.
+#
+# Adapted from the template's gate, with three deliberate differences:
+#   * add-only, no bypass — the template let an 'ingest' label through; here a
+#     modification or a deletion fails, full stop. Superseding a source means
+#     adding the new one beside it, not rewriting history;
+#   * harmless before the knowledge base exists: when kb/raw/ is absent in the
+#     base commit there is nothing to protect and the job passes with a note;
+#   * it also runs on a push to main, not only on a pull request, so a direct
+#     commit cannot rewrite a source unnoticed.
+#
+# A rename is caught as a deletion plus an addition: the diff runs with
+# --no-renames, because git detects renames by default and would otherwise
+# report one R entry that no deletion filter matches.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+
+# Deny-all default token scope; the job below elevates only to read the tree.
+permissions: {}
+
+jobs:
+  check-raw-readonly:
+    name: kb/raw is add-only
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Reject edits and deletions under kb/raw/**
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # No fetch: fetch-depth: 0 already holds the base commit, and a fetch
+          # would need credentials this job deliberately does not have.
+          empty_tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+          base="$empty_tree"
+          if [ -n "${PR_BASE:-}" ] && git cat-file -e "${PR_BASE}^{commit}" 2>/dev/null; then
+            base="$PR_BASE"
+          elif [ -n "${PUSH_BEFORE:-}" ] && [ -n "${PUSH_BEFORE//0/}" ] \
+            && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            base="$PUSH_BEFORE"
+          elif git cat-file -e "${HEAD_SHA}^^{commit}" 2>/dev/null; then
+            base="${HEAD_SHA}^"
+          fi
+          echo "diff base: $base -> $HEAD_SHA"
+
+          if ! git ls-tree -r --name-only "$base" -- 'kb/raw/' | grep -q .; then
+            echo "kb/raw/ is absent in $base — nothing to protect yet; PASS"
+            exit 0
+          fi
+
+          # MDT: Modified, Deleted or type-changed (a file turned into a link).
+          # Added (A) is the only intended way to grow kb/raw/, so it is absent
+          # from the filter and can never trip this gate.
+          changed=$(git diff --no-renames --name-only --diff-filter=MDT \
+            "$base" "$HEAD_SHA" -- 'kb/raw/')
+          added=$(git diff --no-renames --name-only --diff-filter=A \
+            "$base" "$HEAD_SHA" -- 'kb/raw/')
+
+          if [ -n "$added" ]; then
+            echo "Added (allowed):"
+            printf '%s\n' "$added"
+          fi
+          if [ -n "$changed" ]; then
+            echo "::error::This change edits, deletes or retypes an existing file under kb/raw/. kb/raw/ is immutable Layer 1 source material: add the new source instead of editing, and keep the old one in place. Files changed:"
+            printf '%s\n' "$changed"
+            exit 1
+          fi
+          echo "OK: kb/raw/ grew by addition only (0 modified, 0 deleted)."
