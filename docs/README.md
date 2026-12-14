@@ -67,6 +67,7 @@ layer may cite it as evidence until it exists.
 | Pyramid findings | `not enforced` — off | `python3 scripts/audit_pyramid.py` |
 | UAT stack | `partial` — push deploy missed once | `curl -sS https://artcraft-uat.bachkukkik.com/healthz` |
 | Second runtime, Mac mini M2 | `works` — published arm64 image | `docker ps` |
+| [02 — Gated deployments](02-gated-deployments.md) | `works` — UAT, production; m2 pre-tracking | `curl -sS -o /dev/null -w '%{http_code}\n' https://artcraft-uat.bachkukkik.com/healthz` |
 
 What each command returned:
 

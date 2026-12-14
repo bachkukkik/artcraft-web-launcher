@@ -26,6 +26,16 @@ the example turns enabling the overlay into a start-up failure.
   `AGENTS.md` § *Verification* names the three audits running inside the
   script. The `tests/run.sh` header does name the parity check and marks it
   local-only.
+- **Platform state:** a Dokploy domain record routes a hostname to a service
+  and port, and it lives in the platform, not in the repository. A record can
+  therefore route a hostname around the gate — at `host:8080` instead of
+  `gate:4180` — and nothing in the repository checks that a record points at
+  `gate`. UAT carried this exact divergence: both records still pointed at
+  `host:8080` from the earlier public deployment.
+  `docs/prd/03-gated-access.md` lists the host name and redirect URI as
+  platform state in its assumptions. **Resolution:** an operator check in the
+  deployment run order; this closes when the PRD's run order names the
+  domain-record step, and the PRD is not edited from this record.
 
 ## Impact
 
