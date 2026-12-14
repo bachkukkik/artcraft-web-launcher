@@ -21,7 +21,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
   push:
-    branches: [main]
+    branches: [main, uat]
 
 # Deny-all default token scope; the job below elevates only to read the tree.
 permissions: {}
