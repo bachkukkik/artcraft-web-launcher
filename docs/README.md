@@ -66,6 +66,7 @@ layer may cite it as evidence until it exists.
 | 20 KB per file | `not enforced` — off | `python3 scripts/audit-size.py` |
 | Pyramid findings | `not enforced` — off | `python3 scripts/audit_pyramid.py` |
 | UAT stack | `partial` — push deploy missed once | `curl -sS https://artcraft-uat.bachkukkik.com/healthz` |
+| Second runtime, Mac mini M2 | `works` — published arm64 image | `docker ps` |
 
 What each command returned:
 
