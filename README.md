@@ -288,3 +288,7 @@ that Resolution lands.
 
 If a piece of writing fits none of the three layers, it belongs in a GitHub
 issue, not in a new file at the root.
+
+## License
+
+Apache License 2.0 — see [LICENSE](LICENSE).
