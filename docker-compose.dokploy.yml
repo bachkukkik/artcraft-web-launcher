@@ -136,6 +136,31 @@ services:
     # a Dokploy domain record; it publishes nothing on the host.
     expose:
       - "8080"
+    # Dokploy's generated domain-record routing did not match for this app: the public host
+    # answered with Traefik's own `404 page not found` even though the container was healthy on
+    # 8080. These labels are the explicit replacement — Traefik's docker provider reads them off
+    # the container itself, so routing no longer depends on Dokploy producing a matching router.
+    #
+    # Two routers on one Host is deliberate: Cloudflare terminates TLS in front of this origin,
+    # so the plain `web` router is the one that must answer, while `websecure` exists for a
+    # direct origin TLS request against Traefik's default certificate.
+    # No tls.certresolver on either router — an empty resolver is a known failure mode here: the
+    # router goes TLS-only on `web` and never matches.
+    #
+    # A comment cannot fix a router. If the host still 404s, the labels are not being read —
+    # check the docker provider (traefik.enable, dokploy-network, the container's labels),
+    # not this comment.
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "dokploy-network"
+      traefik.http.routers.artcraft-uat-http.rule: "Host(`artcraft-uat.bachkukkik.com`)"
+      traefik.http.routers.artcraft-uat-http.entrypoints: "web"
+      traefik.http.routers.artcraft-uat-http.service: "artcraft-uat"
+      traefik.http.routers.artcraft-uat-https.rule: "Host(`artcraft-uat.bachkukkik.com`)"
+      traefik.http.routers.artcraft-uat-https.entrypoints: "websecure"
+      traefik.http.routers.artcraft-uat-https.tls: "true"
+      traefik.http.routers.artcraft-uat-https.service: "artcraft-uat"
+      traefik.http.services.artcraft-uat.loadbalancer.server.port: "8080"
     healthcheck:
       test: ["CMD", "/usr/local/bin/craft-host", "healthcheck"]
       interval: 30s
